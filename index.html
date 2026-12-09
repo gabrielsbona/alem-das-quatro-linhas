@@ -268,6 +268,16 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
 .cover h1 .line,.s-thanks h2 .line,.s-chal h2 .line{padding-bottom:.26em;margin-bottom:-.26em}
 .cover h1 .line>span,.s-thanks h2 .line>span,.s-chal h2 .line>span{padding-bottom:.22em;margin-bottom:-.22em}
 
+/* presenter HUD: slide number and fullscreen, only while the mouse moves */
+#hud{position:fixed;right:20px;bottom:18px;z-index:100;display:flex;align-items:center;gap:8px;opacity:0;pointer-events:none;transition:opacity .35s;font:500 14px/1 var(--font);color:rgba(244,241,234,.78)}
+#hud.on{opacity:1;pointer-events:auto}
+#hud .n{padding:10px 14px;border-radius:999px;background:rgba(18,18,22,.72);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);font-variant-numeric:tabular-nums}
+#hud .fs{width:38px;height:38px;display:grid;place-items:center;border-radius:50%;border:1px solid rgba(255,255,255,.12);background:rgba(18,18,22,.72);color:inherit;cursor:pointer;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#hud .fs:hover{color:#fff;border-color:rgba(255,255,255,.3)}
+#hud .fs:focus-visible{outline:2px solid #5AA6FF;outline-offset:2px}
+#hud .fs .back,#hud.full .fs .go{display:none}#hud.full .fs .back{display:block}
+body.idle,body.idle #stage{cursor:none}
+
 </style>
 </head>
 <body>
@@ -508,7 +518,9 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
 </section>
 <video id="hero" src="assets/card_loop.webm" autoplay muted loop playsinline aria-label="Nova carteirinha da Sociedade dos Imortais em 3D"></video>
 <div id="wipe" aria-hidden="true"><i></i><i></i><i></i></div>
-</main></div>
+</main>
+<div id="hud"><span class="n">1 / 24</span><button class="fs" type="button" aria-label="Tela cheia" title="Tela cheia (F)"><svg class="go" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="back" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+</div>
 <script>/*!
  * GSAP 3.15.1
  * https://gsap.com
@@ -549,8 +561,12 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
   gsap.set(slides, { autoAlpha: 0 });
 
   function prep(s) {
+    if (s._tl) s._tl.kill();
     s.querySelectorAll('[data-a]').forEach(el => {
       const a = el.dataset.a;
+      // a slide seen before was faded out by exit(): undo that first, or it stays invisible on the way back
+      gsap.killTweensOf(el);
+      gsap.set(el, { clearProps: 'opacity,visibility,filter,transform' });
       if (a === 'rise') gsap.set(el, { y: 60, autoAlpha: 0, filter: 'blur(18px)' });
       else if (a === 'line') gsap.set(el.firstElementChild, { yPercent: 115 });
       else if (a === 'fade' || a === 'light') gsap.set(el, { autoAlpha: 0, scale: a === 'light' ? 0.92 : 1 });
@@ -569,7 +585,8 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
   }
 
   function enter(s) {
-    const tl = gsap.timeline();
+    if (s._tl) s._tl.kill();
+    const tl = s._tl = gsap.timeline();
     let t = 0.05;
     s.querySelectorAll('[data-a]').forEach((el, i) => {
       const a = el.dataset.a, d = el.dataset.d !== undefined ? +el.dataset.d : (t += 0.09);
@@ -602,8 +619,9 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
   }
 
   function exit(s) {
+    if (s._tl) { s._tl.kill(); s._tl = null; }
     const els = [...s.querySelectorAll('[data-a]')].reverse();
-    return gsap.timeline().to(els, { autoAlpha: 0, y: -24, filter: 'blur(10px)', duration: 0.42, ease: EASE_IN, stagger: 0.02 });
+    return gsap.timeline().to(els, { autoAlpha: 0, y: -18, filter: 'blur(8px)', duration: 0.32, ease: EASE_IN, stagger: { amount: 0.12 } });
   }
 
   function moveHero(s, first) {
@@ -616,9 +634,14 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
     } else gsap.to(hero, { ...to, duration: 1.25, ease: EASE_MOVE });
   }
 
+  let trans = null, pending = -1;
+  // where the deck is heading: mid-transition, the next key counts from the slide being entered
+  const here = () => (busy ? pending : cur);
   function go(n) {
-    if (busy || n < 0 || n >= slides.length || n === cur) return;
-    busy = true;
+    if (n < 0 || n >= slides.length || n === cur) return;
+    if (busy && trans) { const t = trans; t.progress(1, false); t.kill(); busy = false; trans = null; }
+    if (n === cur) return;
+    busy = true; pending = n;
     const prev = slides[cur], next = slides[n], first = cur === -1;
     const wipe = document.getElementById('wipe');
     const show = () => {
@@ -627,7 +650,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
       next.querySelectorAll('video[data-auto]').forEach(v => { if (!new URLSearchParams(location.search).get('capture')) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } });
       next.dispatchEvent(new CustomEvent('enter'));
     };
-    const tl = gsap.timeline({ onComplete: () => { busy = false; } });
+    const tl = trans = gsap.timeline({ onComplete: () => { busy = false; trans = null; } });
     if (prev) { tl.add(exit(prev)); gsap.killTweensOf(prev.querySelectorAll('[data-drift]')); }
     if (prev && wipe && next.dataset.wipe !== undefined) {
       // tricolor sweep: blue, white, black bars cross the stage; the slide swaps under them
@@ -644,14 +667,37 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000}
       tl.add(show);
       tl.add(() => enter(next), '+=0.02');
     }
-    tl.to({}, { duration: 0.6 });
+    tl.to({}, { duration: 0.1 });
+    hud.show();
   }
 
+  // presenter HUD: slide number + fullscreen button, shown on movement, hidden when idle
+  const hud = (() => {
+    const box = document.getElementById('hud');
+    if (!box) return { show() {}, num() {} };
+    const n = box.querySelector('.n'), fs = box.querySelector('.fs');
+    let timer, ttimer, typed = '';
+    const paint = () => { n.textContent = typed ? `Ir para ${typed}…` : `${cur + 1} / ${slides.length}`; };
+    const show = () => { paint(); box.classList.add('on'); document.body.classList.remove('idle'); clearTimeout(timer); timer = setTimeout(() => { if (!typed) { box.classList.remove('on'); document.body.classList.add('idle'); } }, 2200); };
+    const toggleFs = () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (e) {} };
+    fs.addEventListener('click', e => { e.stopPropagation(); toggleFs(); });
+    document.addEventListener('fullscreenchange', () => box.classList.toggle('full', !!document.fullscreenElement));
+    addEventListener('mousemove', show);
+    return { show, toggleFs, get typed() { return typed; }, set typed(v) { typed = v; clearTimeout(ttimer); if (v) ttimer = setTimeout(() => { typed = ''; show(); }, 3500); show(); } };
+  })();
+
   addEventListener('keydown', e => {
-    if (['ArrowRight', ' ', 'PageDown', 'Enter'].includes(e.key)) go(cur + 1);
-    if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) go(cur - 1);
+    if (e.target.tagName === 'VIDEO') e.target.blur();   // the manifesto keeps focus after a click; the arrows still drive the deck
+    if (/^[0-9]$/.test(e.key)) { hud.typed = (hud.typed + e.key).slice(-2); return; }
+    if (e.key === 'Enter' && hud.typed) { const t = +hud.typed; hud.typed = ''; go(t - 1); return; }
+    if (e.key === 'Escape' && hud.typed) { hud.typed = ''; return; }
+    if (e.key === 'f' || e.key === 'F') { hud.toggleFs && hud.toggleFs(); return; }
+    if (e.key === 'Home') { e.preventDefault(); go(0); return; }
+    if (e.key === 'End') { e.preventDefault(); go(slides.length - 1); return; }
+    if (['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter'].includes(e.key)) { e.preventDefault(); go(here() + 1); }
+    if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); go(here() - 1); }
   });
-  stage.addEventListener('click', e => { if (e.target.closest('[data-noadvance]')) return; go(cur + 1); });
+  stage.addEventListener('click', e => { if (e.target.closest('[data-noadvance]')) return; go(here() + 1); });
   // a picture the author has not dropped in yet keeps its labelled placeholder
   document.querySelectorAll('img[data-optional]').forEach(img => { const off = () => img.style.display = 'none'; if (img.complete && !img.naturalWidth) off(); img.addEventListener('error', off); });
   document.querySelectorAll('video[data-optional]').forEach(v => v.addEventListener('error', () => v.closest('[data-vidbox]')?.classList.add('novideo'), true));
